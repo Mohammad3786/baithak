@@ -2,6 +2,13 @@
 
 A calm, offline-first Flutter home for **Ludo**, **Carrom**, **Chess**, and **Snakes & Ladders**.
 
+## Download Android APK
+
+- **[Download `baithak-v1.0.0.apk`](https://github.com/Mohammad3786/baithak/raw/main/releases/baithak-v1.0.0.apk)** (52.6 MB · Android 7.0+ / targets API 36 · zero internet permissions)
+- **SHA-256**: `6bb5f15148e394c90aa434f3e79e1d89c6df73a78fc6d15ff1233ef494f9e0b8`
+
+> Signed with a debug key for direct sideloading and testing.
+
 - **Fair dice**: backed by `Random.secure()`, persisted *before* display, with an inspectable **Dice History** distribution screen.
 - **No ads, no accounts, no tracking, no internet permission**: Android manifest omits `INTERNET` completely; all data stays on the device.
 - **Editorial craft**: warm ivory light theme & espresso-charcoal dark theme, single terracotta accent, bundled serif/sans/Devanagari fonts (`Newsreader`, `Plus Jakarta Sans`, `Noto Sans Devanagari`), and offline wood/dice/carrom sound effects.
