@@ -1,0 +1,16 @@
+name: game_core
+description: Pure Dart game rules, physics, fair dice, and bots for Baithak (Ludo, Carrom, Chess, Snakes & Ladders).
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ^3.8.0
+
+dependencies:
+  chess: ^0.8.1
+  crisp_chess_engine: ^0.8.1
+  meta: ^1.16.0
+
+dev_dependencies:
+  test: ^1.25.0
+  lints: ^5.0.0
