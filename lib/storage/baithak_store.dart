@@ -15,6 +15,7 @@ class AppSettings {
     this.soundEnabled = true,
     this.hapticsEnabled = true,
     this.reducedMotion = false,
+    this.chessBoardStyle = 0,
   });
 
   final AppLanguage language;
@@ -22,6 +23,7 @@ class AppSettings {
   final bool soundEnabled;
   final bool hapticsEnabled;
   final bool reducedMotion;
+  final int chessBoardStyle; // 0 = Walnut, 1 = Tournament Green, 2 = Slate
 
   AppSettings copyWith({
     AppLanguage? language,
@@ -29,6 +31,7 @@ class AppSettings {
     bool? soundEnabled,
     bool? hapticsEnabled,
     bool? reducedMotion,
+    int? chessBoardStyle,
   }) {
     return AppSettings(
       language: language ?? this.language,
@@ -36,6 +39,7 @@ class AppSettings {
       soundEnabled: soundEnabled ?? this.soundEnabled,
       hapticsEnabled: hapticsEnabled ?? this.hapticsEnabled,
       reducedMotion: reducedMotion ?? this.reducedMotion,
+      chessBoardStyle: chessBoardStyle ?? this.chessBoardStyle,
     );
   }
 
@@ -45,6 +49,7 @@ class AppSettings {
         'soundEnabled': soundEnabled,
         'hapticsEnabled': hapticsEnabled,
         'reducedMotion': reducedMotion,
+        'chessBoardStyle': chessBoardStyle,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -54,6 +59,7 @@ class AppSettings {
       soundEnabled: json['soundEnabled'] as bool? ?? true,
       hapticsEnabled: json['hapticsEnabled'] as bool? ?? true,
       reducedMotion: json['reducedMotion'] as bool? ?? false,
+      chessBoardStyle: json['chessBoardStyle'] as int? ?? 0,
     );
   }
 }
@@ -187,6 +193,7 @@ class BaithakStore extends ChangeNotifier {
   static const _kSavedMatches = 'baithak_saved_matches_v1';
   static const _kHistory = 'baithak_history_v1';
   static const _kStats = 'baithak_stats_v1';
+  static const _kChessRating = 'baithak_chess_rating_v1';
 
   SharedPreferences? _prefs;
 
@@ -194,6 +201,7 @@ class BaithakStore extends ChangeNotifier {
   List<SavedMatch> savedMatches = [];
   List<MatchHistoryEntry> history = [];
   Map<String, GameStatBucket> stats = {};
+  int chessRating = 1000;
 
   S get strings => S(settings.language);
 
@@ -208,6 +216,7 @@ class BaithakStore extends ChangeNotifier {
   void _load() {
     final p = _prefs;
     if (p == null) return;
+    chessRating = p.getInt(_kChessRating) ?? 1000;
 
     final settingsStr = p.getString(_kSettings);
     if (settingsStr != null) {
@@ -343,10 +352,26 @@ class BaithakStore extends ChangeNotifier {
     ]);
   }
 
+  Future<int> updateChessRating({
+    required int opponentRating,
+    required double score, // 1.0 = win, 0.5 = draw, 0.0 = loss
+  }) async {
+    final prev = chessRating;
+    chessRating = ChessBot.updateElo(
+      currentRating: prev,
+      opponentRating: opponentRating,
+      score: score,
+    );
+    notifyListeners();
+    await _prefs?.setInt(_kChessRating, chessRating);
+    return chessRating - prev;
+  }
+
   Future<void> resetAll() async {
     savedMatches = [];
     history = [];
     stats = {};
+    chessRating = 1000;
     settings = const AppSettings();
     AudioService.instance.soundEnabled = true;
     AudioService.instance.hapticsEnabled = true;

@@ -344,5 +344,19 @@ void main() {
         expect(sw.elapsedMilliseconds, lessThan(2200));
       }
     });
+
+    test('elo rating calculation and static evaluation are accurate', () {
+      expect(ChessBot.eloForLevel(BotLevel.easy), lessThan(ChessBot.eloForLevel(BotLevel.master)));
+      final win = ChessBot.updateElo(currentRating: 1000, opponentRating: 1000, score: 1.0);
+      final loss = ChessBot.updateElo(currentRating: 1000, opponentRating: 1000, score: 0.0);
+      expect(win, 1016);
+      expect(loss, 984);
+      expect(ChessBot.evaluateWhiteCentipawns(ChessState.startFen).abs(), lessThan(50));
+      // White up a Queen
+      expect(
+        ChessBot.evaluateWhiteCentipawns('rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'),
+        greaterThan(700),
+      );
+    });
   });
 }

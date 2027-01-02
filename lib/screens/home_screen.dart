@@ -53,12 +53,32 @@ class HomeScreen extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                          child: Row(
                             children: [
-                              Text(s.appName, style: context.bt.displayLarge),
-                              const SizedBox(height: 6),
-                              Text(s.tagline, style: context.bt.bodyMedium),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(13),
+                                child: Image.asset(
+                                  'assets/images/baithak_logo.png',
+                                  width: 48,
+                                  height: 48,
+                                  fit: BoxFit.cover,
+                                ),
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(s.appName,
+                                        style: context.bt.displayLarge),
+                                    const SizedBox(height: 2),
+                                    Text(s.tagline,
+                                        style: context.bt.bodyMedium,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis),
+                                  ],
+                                ),
+                              ),
                             ],
                           ),
                         ),

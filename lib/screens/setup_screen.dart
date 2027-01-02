@@ -326,7 +326,9 @@ class _SetupScreenState extends State<SetupScreen> {
                                     children: [
                                       for (final lvl in _botLevelOptions())
                                         _MiniChip(
-                                          label: s.levelLabel(lvl),
+                                          label: widget.game == GameId.chess
+                                              ? '${s.levelLabel(lvl)} · ${ChessBot.eloForLevel(lvl)}'
+                                              : s.levelLabel(lvl),
                                           selected: _levels[i] == lvl,
                                           onTap: () {
                                             AudioService.instance

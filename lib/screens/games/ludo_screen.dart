@@ -37,6 +37,7 @@ class _LudoScreenState extends State<LudoScreen> {
   bool _busy = false;
   bool _recordedWin = false;
   int _displayDie = 6;
+  int _boardTurns = 0; // 0, 1, 2, 3 quarter turns
   String? _statusNote;
   Timer? _botTimer;
 
@@ -83,8 +84,7 @@ class _LudoScreenState extends State<LudoScreen> {
         ? '${s.team} ${res.winnerTeam == 0 ? 'A' : 'B'}'
         : winnerSeat.name;
     final humanWon = res.winnerTeam != null
-        ? _state.seats
-            .any((st) => st.team == res.winnerTeam && !st.isComputer)
+        ? _state.seats.any((st) => st.team == res.winnerTeam && !st.isComputer)
         : !winnerSeat.isComputer;
     widget.store.recordCompletedMatch(
       matchId: widget.matchId,
@@ -119,7 +119,7 @@ class _LudoScreenState extends State<LudoScreen> {
 
     final s = widget.store.strings;
     final rolled = _dice.rollD6();
-    // Persist the roll BEFORE animating so reopening cannot alter it.
+    // Save the roll BEFORE animating so closing cannot change it.
     _state = _engine.recordRoll(_state, rolled);
     _persist();
 
@@ -132,8 +132,8 @@ class _LudoScreenState extends State<LudoScreen> {
 
     if (!widget.store.settings.reducedMotion) {
       final rng = Random();
-      for (var i = 0; i < 5; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 52));
+      for (var i = 0; i < 6; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 48));
         if (!mounted) return;
         setState(() => _displayDie = rng.nextInt(6) + 1);
       }
@@ -156,7 +156,7 @@ class _LudoScreenState extends State<LudoScreen> {
     if (moves.length == 1 && moves.first.isPass) {
       setState(() => _statusNote = s.noMovesPass);
       await Future<void>.delayed(
-        Duration(milliseconds: widget.store.settings.reducedMotion ? 240 : 600),
+        Duration(milliseconds: widget.store.settings.reducedMotion ? 240 : 560),
       );
       if (!mounted) return;
       await _applyMove(moves.first);
@@ -167,9 +167,8 @@ class _LudoScreenState extends State<LudoScreen> {
     if (seat.isComputer) {
       _scheduleBotIfNeeded();
     } else if (moves.length == 1 && !moves.first.isPass) {
-      // Snappy UX: auto-move when only one token can legally move.
       await Future<void>.delayed(
-        Duration(milliseconds: widget.store.settings.reducedMotion ? 160 : 340),
+        Duration(milliseconds: widget.store.settings.reducedMotion ? 160 : 320),
       );
       if (!mounted) return;
       await _applyMove(moves.first);
@@ -204,10 +203,10 @@ class _LudoScreenState extends State<LudoScreen> {
 
     if (next.lastEvent?.capturedCount != null &&
         next.lastEvent!.capturedCount > 0) {
-      AudioService.instance.play(BaithakSound.chessCapture, volume: 0.7);
+      AudioService.instance.play(BaithakSound.chessCapture, volume: 0.72);
       AudioService.instance.hapticMedium();
     } else if (next.lastEvent?.reachedHome == true) {
-      AudioService.instance.play(BaithakSound.ladderUp, volume: 0.6);
+      AudioService.instance.play(BaithakSound.ladderUp, volume: 0.65);
       AudioService.instance.hapticMedium();
     } else if (!move.isPass) {
       AudioService.instance.play(BaithakSound.woodTap, volume: 0.65);
@@ -255,6 +254,14 @@ class _LudoScreenState extends State<LudoScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              ListTile(
+                leading: const Icon(Icons.rotate_90_degrees_cw_rounded),
+                title: Text(s.turnBoard),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  setState(() => _boardTurns = (_boardTurns + 1) % 4);
+                },
+              ),
               ListTile(
                 leading: Icon(current.isComputer
                     ? Icons.person_outline
@@ -307,14 +314,53 @@ class _LudoScreenState extends State<LudoScreen> {
     );
   }
 
+  /// Finds the seat index occupying a given board corner color (0..3), or null.
+  int? _seatForColor(int colorIdx) {
+    final idx = _state.seatColors.indexOf(colorIdx);
+    return idx >= 0 ? idx : null;
+  }
+
+  Widget _cornerPodForColor(int colorIdx, {required bool alignRight}) {
+    final seatIdx = _seatForColor(colorIdx);
+    if (seatIdx == null) return const SizedBox(height: 62);
+    final res = _engine.result(_state);
+    final seat = _state.seats[seatIdx];
+    final isActive = seatIdx == _state.currentSeat && !res.isOver;
+    final canRoll = isActive &&
+        !seat.isComputer &&
+        _state.pendingRoll == null &&
+        !_rolling;
+    final s = widget.store.strings;
+    return _CornerDicePod(
+      seat: seat,
+      colorIdx: colorIdx,
+      isActive: isActive,
+      alignRight: alignRight,
+      homeCount: _state.finishedCount(seatIdx),
+      totalTokens: _state.rules.tokensPerPlayer,
+      dieValue: isActive ? _displayDie : 6,
+      showDie: isActive,
+      rolling: _rolling && isActive,
+      canRoll: canRoll,
+      computerLabel: s.computer,
+      hintText: isActive
+          ? (_statusNote ??
+              (_rolling
+                  ? s.rolling
+                  : (seat.isComputer
+                      ? s.thinking
+                      : (_state.pendingRoll != null ? s.tapToken : s.rollDice))))
+          : null,
+      onRoll: canRoll ? _rollDie : null,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.bc;
     final s = widget.store.strings;
     final res = _engine.result(_state);
     final currentSeat = _state.seats[_state.currentSeat];
-    final currentColorIdx = _state.seatColors[_state.currentSeat];
-    final currentColor = c.seatColor(currentColorIdx);
     final legalMoves = _engine.legalMoves(_state);
     final movableTokens = (!currentSeat.isComputer &&
             _state.pendingRoll != null &&
@@ -325,10 +371,15 @@ class _LudoScreenState extends State<LudoScreen> {
           }
         : <int>{};
 
-    final canRoll = !res.isOver &&
-        !currentSeat.isComputer &&
-        _state.pendingRoll == null &&
-        !_rolling;
+    // Map corner slots rotated by `_boardTurns` so corner dice pods always
+    // stay next to their corresponding colored yards!
+    // Default unrotated: top-left=1, top-right=2, bottom-left=0, bottom-right=3.
+    const ring = [1, 2, 3, 0]; // clockwise from top-left
+    int rotColor(int cornerIdx) => ring[(cornerIdx - _boardTurns + 4) % 4];
+    final topLeftColor = rotColor(0);
+    final topRightColor = rotColor(1);
+    final bottomRightColor = rotColor(2);
+    final bottomLeftColor = rotColor(3);
 
     return Scaffold(
       appBar: AppBar(
@@ -343,6 +394,14 @@ class _LudoScreenState extends State<LudoScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: s.turnBoard,
+            onPressed: () {
+              AudioService.instance.hapticSelection();
+              setState(() => _boardTurns = (_boardTurns + 1) % 4);
+            },
+            icon: const Icon(Icons.rotate_90_degrees_cw_rounded),
+          ),
           IconButton(
             tooltip: s.diceHistory,
             onPressed: () => showDiceHistorySheet(
@@ -363,64 +422,67 @@ class _LudoScreenState extends State<LudoScreen> {
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 660),
+            constraints: const BoxConstraints(maxWidth: 620),
             child: Column(
               children: [
-                // Compact seat strip showing color + shape + progress
+                // Top corner player & dice pods (matches Ludo King side layout)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    alignment: WrapAlignment.center,
+                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
+                  child: Row(
                     children: [
-                      for (var i = 0; i < _state.seats.length; i++)
-                        _SeatBadge(
-                          seat: _state.seats[i],
-                          colorIdx: _state.seatColors[i],
-                          isActive: i == _state.currentSeat && !res.isOver,
-                          homeCount: _state.finishedCount(i),
-                          totalTokens: _state.rules.tokensPerPlayer,
-                          computerLabel: s.computer,
-                        ),
+                      Expanded(
+                          child: _cornerPodForColor(topLeftColor,
+                              alignRight: false)),
+                      const SizedBox(width: 10),
+                      Expanded(
+                          child: _cornerPodForColor(topRightColor,
+                              alignRight: true)),
                     ],
                   ),
                 ),
 
-                // Main wooden-framed Ludo board
+                // Main ornate wooden-framed Ludo board
                 Expanded(
                   child: Center(
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 6),
+                          horizontal: 14, vertical: 2),
                       child: AspectRatio(
                         aspectRatio: 1,
-                        child: LayoutBuilder(
-                          builder: (context, box) {
-                            final side = box.maxWidth;
-                            return _LudoBoardWidget(
-                              side: side,
-                              state: _state,
-                              movableTokens: movableTokens,
-                              reducedMotion:
-                                  widget.store.settings.reducedMotion,
-                              onTapToken: (seatIdx, tokenIdx) {
-                                if (seatIdx != _state.currentSeat) return;
-                                if (!movableTokens.contains(tokenIdx)) return;
-                                _applyMove(LudoMove(
-                                  tokenIndex: tokenIdx,
-                                  dieValue: _state.pendingRoll!,
-                                ));
-                              },
-                            );
-                          },
+                        child: AnimatedRotation(
+                          turns: _boardTurns * 0.25,
+                          duration: Duration(
+                            milliseconds:
+                                widget.store.settings.reducedMotion ? 80 : 320,
+                          ),
+                          curve: Curves.easeOutCubic,
+                          child: LayoutBuilder(
+                            builder: (context, box) {
+                              return _LudoBoardWidget(
+                                side: box.maxWidth,
+                                state: _state,
+                                boardTurns: _boardTurns,
+                                movableTokens: movableTokens,
+                                reducedMotion:
+                                    widget.store.settings.reducedMotion,
+                                onTapToken: (seatIdx, tokenIdx) {
+                                  if (seatIdx != _state.currentSeat) return;
+                                  if (!movableTokens.contains(tokenIdx)) return;
+                                  _applyMove(LudoMove(
+                                    tokenIndex: tokenIdx,
+                                    dieValue: _state.pendingRoll!,
+                                  ));
+                                },
+                              );
+                            },
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
 
-                // End-of-match card or tactile Dice dock
+                // End-of-match card or Bottom corner player & dice pods
                 if (res.isOver)
                   OutcomeCard(
                     title: res.winnerTeam != null
@@ -433,81 +495,17 @@ class _LudoScreenState extends State<LudoScreen> {
                     onHome: () => Navigator.of(context).pop(),
                   )
                 else
-                  Container(
-                    margin: const EdgeInsets.fromLTRB(16, 6, 16, 14),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 12),
-                    decoration: BoxDecoration(
-                      color: c.surfaceElevated,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: c.border),
-                    ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 6, 14, 14),
                     child: Row(
                       children: [
-                        TokenGlyph(
-                          color: currentColor,
-                          shape: BaithakColors.seatShape(currentColorIdx),
-                          size: 26,
-                          highlight: true,
-                        ),
-                        const SizedBox(width: 12),
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Row(
-                                children: [
-                                  Flexible(
-                                    child: Text(
-                                      currentSeat.name,
-                                      style: context.bt.titleMedium,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                  if (currentSeat.isComputer) ...[
-                                    const SizedBox(width: 6),
-                                    QuietChip(label: s.computer),
-                                  ],
-                                ],
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                _statusNote ??
-                                    (_rolling
-                                        ? s.rolling
-                                        : (currentSeat.isComputer
-                                            ? s.thinking
-                                            : (_state.pendingRoll != null
-                                                ? s.tapToken
-                                                : s.yourTurn))),
-                                style: context.bt.bodySmall,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ],
-                          ),
-                        ),
+                            child: _cornerPodForColor(bottomLeftColor,
+                                alignRight: false)),
                         const SizedBox(width: 10),
-                        TactileDie(
-                          value: _displayDie,
-                          size: 56,
-                          rolling: _rolling,
-                          enabled: !currentSeat.isComputer,
-                          accentColor: currentColor,
-                          onTap: canRoll ? _rollDie : null,
-                        ),
-                        const SizedBox(width: 10),
-                        FilledButton(
-                          onPressed: canRoll ? _rollDie : null,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: currentColor,
-                            minimumSize: const Size(78, 52),
-                            padding:
-                                const EdgeInsets.symmetric(horizontal: 14),
-                          ),
-                          child: Text(s.rollDice),
-                        ),
+                        Expanded(
+                            child: _cornerPodForColor(bottomRightColor,
+                                alignRight: true)),
                       ],
                     ),
                   ),
@@ -520,55 +518,175 @@ class _LudoScreenState extends State<LudoScreen> {
   }
 }
 
-class _SeatBadge extends StatelessWidget {
-  const _SeatBadge({
+/// Ludo King-style corner pod hosting the active player's name, progress, and die!
+class _CornerDicePod extends StatelessWidget {
+  const _CornerDicePod({
     required this.seat,
     required this.colorIdx,
     required this.isActive,
+    required this.alignRight,
     required this.homeCount,
     required this.totalTokens,
+    required this.dieValue,
+    required this.showDie,
+    required this.rolling,
+    required this.canRoll,
     required this.computerLabel,
+    this.hintText,
+    this.onRoll,
   });
 
   final SeatConfig seat;
   final int colorIdx;
   final bool isActive;
+  final bool alignRight;
   final int homeCount;
   final int totalTokens;
+  final int dieValue;
+  final bool showDie;
+  final bool rolling;
+  final bool canRoll;
   final String computerLabel;
+  final String? hintText;
+  final VoidCallback? onRoll;
 
   @override
   Widget build(BuildContext context) {
     final c = context.bc;
     final col = c.seatColor(colorIdx);
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 180),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: isActive ? c.surfaceElevated : c.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: isActive ? col : c.border,
-          width: isActive ? 1.6 : 1,
-        ),
-      ),
-      child: Row(
+
+    final dieWidget = showDie
+        ? InkWell(
+            onTap: canRoll ? onRoll : null,
+            borderRadius: BorderRadius.circular(14),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              padding: const EdgeInsets.all(2),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                boxShadow: canRoll
+                    ? [
+                        BoxShadow(
+                          color: col.withValues(alpha: 0.42),
+                          blurRadius: 12,
+                          spreadRadius: 1,
+                        ),
+                      ]
+                    : const [],
+              ),
+              child: TactileDie(
+                value: dieValue,
+                size: 46,
+                rolling: rolling,
+                enabled: canRoll || rolling || seat.isComputer,
+                accentColor: col,
+                onTap: canRoll ? onRoll : null,
+              ),
+            ),
+          )
+        : Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              color: col.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: col.withValues(alpha: 0.3)),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              '$homeCount/$totalTokens',
+              style: context.bt.labelMedium?.copyWith(color: col),
+            ),
+          );
+
+    final info = Expanded(
+      child: Column(
+        crossAxisAlignment:
+            alignRight ? CrossAxisAlignment.end : CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          TokenGlyph(
-            color: col,
-            shape: BaithakColors.seatShape(colorIdx),
-            size: 16,
+          Row(
+            mainAxisAlignment:
+                alignRight ? MainAxisAlignment.end : MainAxisAlignment.start,
+            children: [
+              if (!alignRight) ...[
+                TokenGlyph(
+                  color: col,
+                  shape: BaithakColors.seatShape(colorIdx),
+                  size: 16,
+                  highlight: isActive,
+                ),
+                const SizedBox(width: 6),
+              ],
+              Flexible(
+                child: Text(
+                  seat.name,
+                  style: context.bt.titleSmall?.copyWith(
+                    color: isActive ? c.ink : c.inkMuted,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (seat.isComputer) ...[
+                const SizedBox(width: 4),
+                Icon(Icons.smart_toy_outlined, size: 12, color: c.inkFaint),
+              ],
+              if (alignRight) ...[
+                const SizedBox(width: 6),
+                TokenGlyph(
+                  color: col,
+                  shape: BaithakColors.seatShape(colorIdx),
+                  size: 16,
+                  highlight: isActive,
+                ),
+              ],
+            ],
           ),
-          const SizedBox(width: 6),
-          Text(seat.name, style: context.bt.labelSmall?.copyWith(color: c.ink)),
-          if (seat.isComputer) ...[
-            const SizedBox(width: 4),
-            Icon(Icons.smart_toy_outlined, size: 12, color: c.inkFaint),
-          ],
-          const SizedBox(width: 6),
-          Text('$homeCount/$totalTokens', style: context.bt.labelSmall),
+          const SizedBox(height: 2),
+          Text(
+            hintText ??
+                (seat.isComputer
+                    ? computerLabel
+                    : '$homeCount/$totalTokens'),
+            style: context.bt.labelSmall?.copyWith(
+              color: isActive ? col : c.inkFaint,
+              fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
         ],
+      ),
+    );
+
+    return GestureDetector(
+      onTap: canRoll ? onRoll : null,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: isActive ? c.surfaceElevated : c.surface,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: isActive ? col : c.border,
+            width: isActive ? 2.0 : 1.0,
+          ),
+          boxShadow: isActive
+              ? [
+                  BoxShadow(
+                    color: col.withValues(alpha: 0.16),
+                    blurRadius: 14,
+                    offset: const Offset(0, 4),
+                  ),
+                ]
+              : const [],
+        ),
+        child: Row(
+          children: alignRight
+              ? [dieWidget, const SizedBox(width: 10), info]
+              : [info, const SizedBox(width: 10), dieWidget],
+        ),
       ),
     );
   }
@@ -578,6 +696,7 @@ class _LudoBoardWidget extends StatelessWidget {
   const _LudoBoardWidget({
     required this.side,
     required this.state,
+    required this.boardTurns,
     required this.movableTokens,
     required this.reducedMotion,
     required this.onTapToken,
@@ -585,6 +704,7 @@ class _LudoBoardWidget extends StatelessWidget {
 
   final double side;
   final LudoState state;
+  final int boardTurns;
   final Set<int> movableTokens;
   final bool reducedMotion;
   final void Function(int seatIdx, int tokenIdx) onTapToken;
@@ -592,11 +712,10 @@ class _LudoBoardWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.bc;
-    final pad = side * 0.025;
+    final pad = side * 0.032;
     final boardSide = side - pad * 2;
     final cell = boardSide / 15;
 
-    // Group tokens sharing the same grid cell so they fan out cleanly.
     final cellBuckets = <String, List<(int, int)>>{};
     final tokenCoords = <(int, int), (double, double)>{};
 
@@ -617,19 +736,26 @@ class _LudoBoardWidget extends StatelessWidget {
 
     return Container(
       decoration: BoxDecoration(
-        color: c.woodDark,
-        borderRadius: BorderRadius.circular(18),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color.lerp(c.woodDark, c.woodMid, 0.35)!,
+            c.woodDark,
+          ],
+        ),
+        borderRadius: BorderRadius.circular(20),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.16),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
+            color: Colors.black.withValues(alpha: 0.22),
+            blurRadius: 18,
+            offset: const Offset(0, 7),
           ),
         ],
       ),
       padding: EdgeInsets.all(pad),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(11),
         child: Stack(
           clipBehavior: Clip.none,
           children: [
@@ -651,14 +777,13 @@ class _LudoBoardWidget extends StatelessWidget {
                   double ox = 0, oy = 0;
                   if (count > 1) {
                     final angle = (2 * pi * k) / count;
-                    final radius = cell * 0.21;
+                    final radius = cell * 0.22;
                     ox = cos(angle) * radius;
                     oy = sin(angle) * radius;
                   }
-                  final isMovable = sIdx == state.currentSeat &&
-                      movableTokens.contains(tIdx);
-                  final tokenSize =
-                      count > 1 ? cell * 0.80 : cell * 0.94;
+                  final isMovable =
+                      sIdx == state.currentSeat && movableTokens.contains(tIdx);
+                  final tokenSize = count > 1 ? cell * 0.88 : cell * 1.06;
                   final left = base.$1 * cell + ox - tokenSize / 2;
                   final top = base.$2 * cell + oy - tokenSize / 2;
                   final colIdx = state.seatColors[sIdx];
@@ -671,18 +796,19 @@ class _LudoBoardWidget extends StatelessWidget {
                     top: top,
                     width: tokenSize,
                     height: tokenSize,
-                    child: GestureDetector(
-                      onTap: isMovable
-                          ? () => onTapToken(sIdx, tIdx)
-                          : null,
-                      child: Center(
+                    child: Transform.rotate(
+                      // Keep 3D pawn pins upright even when board turns!
+                      angle: -boardTurns * pi / 2,
+                      child: GestureDetector(
+                        onTap: isMovable
+                            ? () => onTapToken(sIdx, tIdx)
+                            : null,
                         child: AnimatedScale(
-                          scale: isMovable ? 1.15 : 1.0,
+                          scale: isMovable ? 1.18 : 1.0,
                           duration: const Duration(milliseconds: 160),
-                          child: TokenGlyph(
+                          child: _LudoPawnPin(
                             color: c.seatColor(colIdx),
                             shape: BaithakColors.seatShape(colIdx),
-                            size: tokenSize * 0.92,
                             highlight: isMovable,
                           ),
                         ),
@@ -697,6 +823,159 @@ class _LudoBoardWidget extends StatelessWidget {
   }
 }
 
+/// Sculpted 3D Ludo King-inspired teardrop pawn token with color + shape emblem.
+class _LudoPawnPin extends StatelessWidget {
+  const _LudoPawnPin({
+    required this.color,
+    required this.shape,
+    required this.highlight,
+  });
+
+  final Color color;
+  final TokenShape shape;
+  final bool highlight;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      painter: _LudoPawnPainter(
+        color: color,
+        shape: shape,
+        highlight: highlight,
+      ),
+    );
+  }
+}
+
+class _LudoPawnPainter extends CustomPainter {
+  const _LudoPawnPainter({
+    required this.color,
+    required this.shape,
+    required this.highlight,
+  });
+
+  final Color color;
+  final TokenShape shape;
+  final bool highlight;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final c = Offset(w / 2, h * 0.44);
+
+    if (highlight) {
+      canvas.drawCircle(
+        Offset(w / 2, h * 0.56),
+        w * 0.46,
+        Paint()..color = color.withValues(alpha: 0.34),
+      );
+      canvas.drawCircle(
+        Offset(w / 2, h * 0.56),
+        w * 0.46,
+        Paint()
+          ..color = const Color(0xFFFFFDF9)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.0,
+      );
+    }
+
+    // Contact shadow on board
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(w / 2, h * 0.80),
+        width: w * 0.58,
+        height: h * 0.24,
+      ),
+      Paint()..color = Colors.black.withValues(alpha: 0.26),
+    );
+
+    // Sculpted white/ivory pawn outer collar (classic Ludo King pin silhouette)
+    final r = w * 0.31;
+    final body = Path()
+      ..moveTo(w / 2, h * 0.82)
+      ..quadraticBezierTo(w / 2 - r * 1.18, h * 0.55, c.dx - r, c.dy)
+      ..arcToPoint(
+        Offset(c.dx + r, c.dy),
+        radius: Radius.circular(r),
+        clockwise: true,
+      )
+      ..quadraticBezierTo(w / 2 + r * 1.18, h * 0.55, w / 2, h * 0.82)
+      ..close();
+
+    canvas.drawPath(body, Paint()..color = const Color(0xFFFFFDF9));
+    canvas.drawPath(
+      body,
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.28)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0,
+    );
+
+    // Colored glossy enamel medallion
+    final medR = r * 0.78;
+    canvas.drawCircle(
+      c,
+      medR,
+      Paint()
+        ..shader = RadialGradient(
+          center: const Alignment(-0.32, -0.35),
+          colors: [
+            Color.lerp(color, Colors.white, 0.32)!,
+            color,
+            Color.lerp(color, Colors.black, 0.24)!,
+          ],
+        ).createShader(Rect.fromCircle(center: c, radius: medR)),
+    );
+
+    // Crisp white inner shape dot for colorblind clarity
+    final sym = medR * 0.36;
+    final symPaint = Paint()..color = Colors.white.withValues(alpha: 0.88);
+    switch (shape) {
+      case TokenShape.circle:
+        canvas.drawCircle(c, sym, symPaint);
+      case TokenShape.diamond:
+        canvas.drawPath(
+          Path()
+            ..moveTo(c.dx, c.dy - sym * 1.15)
+            ..lineTo(c.dx + sym * 1.1, c.dy)
+            ..lineTo(c.dx, c.dy + sym * 1.15)
+            ..lineTo(c.dx - sym * 1.1, c.dy)
+            ..close(),
+          symPaint,
+        );
+      case TokenShape.triangle:
+        canvas.drawPath(
+          Path()
+            ..moveTo(c.dx, c.dy - sym * 1.15)
+            ..lineTo(c.dx + sym * 1.1, c.dy + sym * 0.85)
+            ..lineTo(c.dx - sym * 1.1, c.dy + sym * 0.85)
+            ..close(),
+          symPaint,
+        );
+      case TokenShape.square:
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromCenter(center: c, width: sym * 1.8, height: sym * 1.8),
+            const Radius.circular(1.5),
+          ),
+          symPaint,
+        );
+    }
+
+    // Specular glaze highlight
+    canvas.drawCircle(
+      Offset(c.dx - medR * 0.34, c.dy - medR * 0.34),
+      medR * 0.22,
+      Paint()..color = Colors.white.withValues(alpha: 0.50),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _LudoPawnPainter old) =>
+      old.color != color || old.shape != shape || old.highlight != highlight;
+}
+
 class _LudoBoardPainter extends CustomPainter {
   const _LudoBoardPainter({
     required this.colors,
@@ -709,91 +988,165 @@ class _LudoBoardPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final cell = size.width / 15;
-    // Warm ivory base
-    canvas.drawRect(Offset.zero & size, Paint()..color = colors.boardIvory);
+    // Subtle warm ivory paper base
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            colors.boardIvory,
+            Color.lerp(colors.boardIvory, colors.boardWarm, 0.45)!,
+          ],
+        ).createShader(Offset.zero & size),
+    );
 
-    // Subtle track cell borders
     final linePaint = Paint()
-      ..color = colors.woodDark.withValues(alpha: 0.16)
+      ..color = colors.woodDark.withValues(alpha: 0.24)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.8;
+      ..strokeWidth = 0.85;
 
-    for (final sq in LudoBoard.mainTrackCells) {
-      canvas.drawRect(
-        Rect.fromLTWH(sq.$1 * cell, sq.$2 * cell, cell, cell),
-        linePaint,
-      );
+    // 1. Track squares with light alternating tint
+    for (var i = 0; i < LudoBoard.mainTrackCells.length; i++) {
+      final sq = LudoBoard.mainTrackCells[i];
+      final rect = Rect.fromLTWH(sq.$1 * cell, sq.$2 * cell, cell, cell);
+      if (i.isOdd) {
+        canvas.drawRect(
+          rect,
+          Paint()..color = colors.boardWarm.withValues(alpha: 0.35),
+        );
+      }
+      canvas.drawRect(rect, linePaint);
     }
 
-    // Colored home stretches
+    // 2. Colored home stretches with directional chevrons
+    const arrowDirs = [
+      (0.0, -1.0), // bottom -> up
+      (1.0, 0.0), // left -> right
+      (0.0, 1.0), // top -> down
+      (-1.0, 0.0), // right -> left
+    ];
     for (var colorIdx = 0; colorIdx < 4; colorIdx++) {
       final col = colors.seatColor(colorIdx);
+      final dir = arrowDirs[colorIdx];
       for (final sq in LudoBoard.homeStretchCells[colorIdx]) {
         final rect = Rect.fromLTWH(sq.$1 * cell, sq.$2 * cell, cell, cell);
-        canvas.drawRect(rect, Paint()..color = col.withValues(alpha: 0.28));
+        canvas.drawRect(
+          rect,
+          Paint()
+            ..shader = LinearGradient(
+              colors: [
+                Color.lerp(col, Colors.white, 0.14)!,
+                col,
+              ],
+            ).createShader(rect),
+        );
         canvas.drawRect(rect, linePaint);
+        _drawChevron(canvas, rect.center, cell * 0.22, dir.$1, dir.$2,
+            Colors.white.withValues(alpha: 0.52));
       }
-      // Colored start square
+
+      // Colored entry arrow cell just outside home stretch
+      final entryCell = switch (colorIdx) {
+        0 => (7, 14),
+        1 => (0, 7),
+        2 => (7, 0),
+        _ => (14, 7),
+      };
+      final eRect = Rect.fromLTWH(
+          entryCell.$1 * cell, entryCell.$2 * cell, cell, cell);
+      canvas.drawRect(eRect, Paint()..color = col.withValues(alpha: 0.20));
+      canvas.drawRect(eRect, linePaint);
+      _drawChevron(canvas, eRect.center, cell * 0.27, dir.$1, dir.$2, col);
+
+      // Colored start square with embossed star
       final startRing = LudoBoard.startRingIndices[colorIdx];
       final startCell = LudoBoard.mainTrackCells[startRing];
       final sRect =
           Rect.fromLTWH(startCell.$1 * cell, startCell.$2 * cell, cell, cell);
-      canvas.drawRect(sRect, Paint()..color = col.withValues(alpha: 0.38));
+      canvas.drawRect(sRect, Paint()..color = col.withValues(alpha: 0.85));
       canvas.drawRect(sRect, linePaint);
-      _drawStar(canvas, sRect.center, cell * 0.28, col);
+      _drawStar(canvas, sRect.center, cell * 0.30, Colors.white.withValues(alpha: 0.92));
     }
 
-    // Safe star squares
+    // 3. Safe star squares with rich embossed 8-point star
     if (starsEnabled) {
       for (final idx in const [8, 21, 34, 47]) {
         final sq = LudoBoard.mainTrackCells[idx];
         final r = Rect.fromLTWH(sq.$1 * cell, sq.$2 * cell, cell, cell);
-        canvas.drawRect(r, Paint()..color = colors.boardWarm.withValues(alpha: 0.75));
+        canvas.drawRect(
+            r, Paint()..color = colors.ochre.withValues(alpha: 0.16));
         canvas.drawRect(r, linePaint);
-        _drawStar(canvas, r.center, cell * 0.27, colors.woodMid);
+        _drawStar(canvas, r.center, cell * 0.31, colors.woodMid);
+        _drawStar(canvas, r.center, cell * 0.16, colors.ochre);
       }
     }
 
-    // Four corner yards
+    // 4. Ornate double-framed corner yards
     void drawYard(int col, int row, int colorIdx) {
       final colr = colors.seatColor(colorIdx);
       final yardRect = Rect.fromLTWH(col * cell, row * cell, cell * 6, cell * 6);
-      canvas.drawRect(yardRect, Paint()..color = colr.withValues(alpha: 0.22));
       canvas.drawRect(
         yardRect,
         Paint()
-          ..color = colr.withValues(alpha: 0.55)
+          ..shader = LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color.lerp(colr, Colors.white, 0.08)!,
+              Color.lerp(colr, Colors.black, 0.12)!,
+            ],
+          ).createShader(yardRect),
+      );
+      canvas.drawRect(
+        yardRect.deflate(1.2),
+        Paint()
+          ..color = Colors.white.withValues(alpha: 0.32)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.4,
+          ..strokeWidth = 1.6,
       );
 
+      // Recessed white/ivory inner tray
       final inner = yardRect.deflate(cell * 0.85);
       canvas.drawRRect(
-        RRect.fromRectAndRadius(inner, Radius.circular(cell * 0.5)),
+        RRect.fromRectAndRadius(inner.shift(const Offset(0, 2)),
+            Radius.circular(cell * 0.65)),
+        Paint()..color = Colors.black.withValues(alpha: 0.16),
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(inner, Radius.circular(cell * 0.65)),
         Paint()..color = colors.boardIvory,
       );
       canvas.drawRRect(
-        RRect.fromRectAndRadius(inner, Radius.circular(cell * 0.5)),
+        RRect.fromRectAndRadius(
+            inner.deflate(cell * 0.16), Radius.circular(cell * 0.52)),
         Paint()
-          ..color = colr.withValues(alpha: 0.38)
+          ..color = colr.withValues(alpha: 0.28)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.2,
       );
 
+      // Sculpted pedestal rings for the 4 tokens
       for (final pt in LudoBoard.baseSlotCoords[colorIdx]) {
         final o = Offset(pt.$1 * cell, pt.$2 * cell);
         canvas.drawCircle(
           o,
-          cell * 0.56,
-          Paint()..color = colr.withValues(alpha: 0.16),
+          cell * 0.60,
+          Paint()..color = colr.withValues(alpha: 0.18),
         );
         canvas.drawCircle(
           o,
-          cell * 0.56,
+          cell * 0.54,
           Paint()
-            ..color = colr.withValues(alpha: 0.45)
+            ..color = colr.withValues(alpha: 0.85)
             ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.0,
+            ..strokeWidth = 2.0,
+        );
+        canvas.drawCircle(
+          o,
+          cell * 0.36,
+          Paint()..color = colors.boardIvory,
         );
       }
     }
@@ -803,7 +1156,7 @@ class _LudoBoardPainter extends CustomPainter {
     drawYard(9, 0, 2); // Top-right
     drawYard(9, 9, 3); // Bottom-right
 
-    // Center home triangles
+    // 5. Gleaming center home crown diamond
     final center = Rect.fromLTWH(6 * cell, 6 * cell, 3 * cell, 3 * cell);
     final mid = center.center;
     void tri(Offset a, Offset b, Color colr) {
@@ -812,13 +1165,24 @@ class _LudoBoardPainter extends CustomPainter {
         ..lineTo(a.dx, a.dy)
         ..lineTo(b.dx, b.dy)
         ..close();
-      canvas.drawPath(p, Paint()..color = colr.withValues(alpha: 0.88));
       canvas.drawPath(
         p,
         Paint()
-          ..color = colors.boardIvory.withValues(alpha: 0.8)
+          ..shader = LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color.lerp(colr, Colors.white, 0.15)!,
+              Color.lerp(colr, Colors.black, 0.10)!,
+            ],
+          ).createShader(center),
+      );
+      canvas.drawPath(
+        p,
+        Paint()
+          ..color = colors.boardIvory.withValues(alpha: 0.88)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.2,
+          ..strokeWidth = 1.4,
       );
     }
 
@@ -826,6 +1190,40 @@ class _LudoBoardPainter extends CustomPainter {
     tri(center.topLeft, center.bottomLeft, colors.seatColor(1));
     tri(center.topLeft, center.topRight, colors.seatColor(2));
     tri(center.topRight, center.bottomRight, colors.seatColor(3));
+
+    // Center gold medallion & star emblem
+    canvas.drawCircle(mid, cell * 0.56, Paint()..color = colors.boardIvory);
+    canvas.drawCircle(
+      mid,
+      cell * 0.48,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [const Color(0xFFFFE599), colors.ochre],
+        ).createShader(Rect.fromCircle(center: mid, radius: cell * 0.48)),
+    );
+    _drawStar(canvas, mid, cell * 0.34, colors.woodDark);
+  }
+
+  void _drawChevron(
+      Canvas canvas, Offset c, double r, double dx, double dy, Color color) {
+    final angle = atan2(dy, dx);
+    canvas.save();
+    canvas.translate(c.dx, c.dy);
+    canvas.rotate(angle);
+    final p = Path()
+      ..moveTo(-r * 0.45, -r * 0.65)
+      ..lineTo(r * 0.5, 0)
+      ..lineTo(-r * 0.45, r * 0.65);
+    canvas.drawPath(
+      p,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.8
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+    canvas.restore();
   }
 
   void _drawStar(Canvas canvas, Offset c, double r, Color color) {
@@ -841,7 +1239,7 @@ class _LudoBoardPainter extends CustomPainter {
       }
     }
     p.close();
-    canvas.drawPath(p, Paint()..color = color.withValues(alpha: 0.8));
+    canvas.drawPath(p, Paint()..color = color);
   }
 
   @override

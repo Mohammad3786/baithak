@@ -35,12 +35,14 @@ class _CarromScreenState extends State<CarromScreen> {
   bool _animating = false;
   bool _botThinking = false;
   bool _recordedWin = false;
+  int _boardTurns = 0; // 0, 1, 2, 3 quarter turns (90° each)
+  bool _autoTurn = false;
   List<CarromDisc>? _animBodies;
   Timer? _animTimer;
   Timer? _botTimer;
   String? _notice;
 
-  // Aiming drag gesture state
+  // Aiming drag gesture state (in unrotated normalized board space)
   bool _aiming = false;
   double _aimAngle = -pi / 2;
   double _aimPower = 0.0;
@@ -61,6 +63,38 @@ class _CarromScreenState extends State<CarromScreen> {
     _animTimer?.cancel();
     _botTimer?.cancel();
     super.dispose();
+  }
+
+  /// Rotates a point around the board center by [turns] * 90° clockwise.
+  Offset _toBoardLocal(Offset screenLocal, double side) {
+    final cx = side / 2;
+    final cy = side / 2;
+    final dx = screenLocal.dx - cx;
+    final dy = screenLocal.dy - cy;
+    // Inverse rotation by -_boardTurns * 90°
+    final angle = -_boardTurns * (pi / 2);
+    final cosA = cos(angle);
+    final sinA = sin(angle);
+    return Offset(cx + dx * cosA - dy * sinA, cy + dx * sinA + dy * cosA);
+  }
+
+  /// Returns how many clockwise quarter-turns put [seatIdx] at the bottom edge.
+  int _turnsForSeatAtBottom(int seatIdx) {
+    final count = _state.seats.length;
+    if (count == 2) {
+      return seatIdx == 0 ? 0 : 2;
+    }
+    // 4-player baselines: 0=bottom, 1=right, 2=top, 3=left
+    switch (seatIdx % 4) {
+      case 0:
+        return 0;
+      case 1:
+        return 1;
+      case 2:
+        return 2;
+      default:
+        return 3;
+    }
   }
 
   void _persist() {
@@ -132,7 +166,6 @@ class _CarromScreenState extends State<CarromScreen> {
     AudioService.instance.play(BaithakSound.carromFlick, volume: 0.72);
     AudioService.instance.hapticMedium();
 
-    // Save state right away so force-close cannot undo a shot.
     final prevState = _state;
     _state = nextState;
     _persist();
@@ -151,7 +184,6 @@ class _CarromScreenState extends State<CarromScreen> {
       _animBodies = frames.first;
     });
 
-    // Play a subtle clack when coins collide and pocket thud when pocketed.
     if (sim.coinCollisions > 0) {
       Future<void>.delayed(const Duration(milliseconds: 120), () {
         if (mounted) {
@@ -213,6 +245,9 @@ class _CarromScreenState extends State<CarromScreen> {
         _state.seats.length,
       );
       _aimPower = 0;
+      if (_autoTurn && _engine.result(_state).isOver == false) {
+        _boardTurns = _turnsForSeatAtBottom(_state.currentSeat);
+      }
     });
 
     _checkGameOver();
@@ -230,6 +265,12 @@ class _CarromScreenState extends State<CarromScreen> {
     _scheduleBotIfNeeded();
   }
 
+  void _rotateBoard() {
+    AudioService.instance.hapticSelection();
+    final step = _state.seats.length == 2 ? 2 : 1;
+    setState(() => _boardTurns = (_boardTurns + step) % 4);
+  }
+
   void _restart() {
     _animTimer?.cancel();
     _botTimer?.cancel();
@@ -243,6 +284,7 @@ class _CarromScreenState extends State<CarromScreen> {
       _baselineT = _engine.resolveStrikerT(_state, 0.5);
       _aimPower = 0;
       _aiming = false;
+      _boardTurns = 0;
     });
     _persist();
     _scheduleBotIfNeeded();
@@ -253,45 +295,70 @@ class _CarromScreenState extends State<CarromScreen> {
     final current = _state.seats[_state.currentSeat];
     showModalBottomSheet<void>(
       context: context,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 16, 12, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                leading: Icon(current.isComputer
-                    ? Icons.person_outline
-                    : Icons.smart_toy_outlined),
-                title: Text(
-                  '${current.isComputer ? s.handToPerson : s.handToComputer} (${current.name})',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 16, 12, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SwitchListTile(
+                  secondary: const Icon(Icons.screen_rotation_alt_rounded),
+                  title: Text(s.autoTurnBoard),
+                  value: _autoTurn,
+                  onChanged: (v) {
+                    setSheetState(() => _autoTurn = v);
+                    setState(() {
+                      _autoTurn = v;
+                      if (v) {
+                        _boardTurns =
+                            _turnsForSeatAtBottom(_state.currentSeat);
+                      }
+                    });
+                  },
                 ),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  _toggleSeatKind(_state.currentSeat);
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.menu_book_outlined),
-                title: Text(s.howToPlay),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  showTutorialSheet(
-                    context: context,
-                    strings: s,
-                    game: GameId.carrom,
-                  );
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.refresh_rounded),
-                title: Text(s.restartMatch),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  _restart();
-                },
-              ),
-            ],
+                ListTile(
+                  leading: const Icon(Icons.rotate_90_degrees_cw_rounded),
+                  title: Text(s.turnBoard),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _rotateBoard();
+                  },
+                ),
+                ListTile(
+                  leading: Icon(current.isComputer
+                      ? Icons.person_outline
+                      : Icons.smart_toy_outlined),
+                  title: Text(
+                    '${current.isComputer ? s.handToPerson : s.handToComputer} (${current.name})',
+                  ),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _toggleSeatKind(_state.currentSeat);
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.menu_book_outlined),
+                  title: Text(s.howToPlay),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    showTutorialSheet(
+                      context: context,
+                      strings: s,
+                      game: GameId.carrom,
+                    );
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.refresh_rounded),
+                  title: Text(s.restartMatch),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _restart();
+                  },
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -330,6 +397,14 @@ class _CarromScreenState extends State<CarromScreen> {
         ),
         actions: [
           IconButton(
+            tooltip: s.turnBoard,
+            onPressed: _rotateBoard,
+            icon: Icon(
+              Icons.rotate_90_degrees_cw_rounded,
+              color: _boardTurns != 0 ? c.accent : c.ink,
+            ),
+          ),
+          IconButton(
             tooltip: s.howToPlay,
             onPressed: () => showTutorialSheet(
               context: context,
@@ -351,7 +426,7 @@ class _CarromScreenState extends State<CarromScreen> {
             constraints: const BoxConstraints(maxWidth: 660),
             child: Column(
               children: [
-                // Clean scoreboard
+                // Scoreboard
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
                   child: Row(
@@ -411,7 +486,7 @@ class _CarromScreenState extends State<CarromScreen> {
                   ),
                 ),
 
-                // Carrom board
+                // Rotatable Carrom board with accurate inverse-rotated aiming
                 Expanded(
                   child: Center(
                     child: Padding(
@@ -425,7 +500,8 @@ class _CarromScreenState extends State<CarromScreen> {
                             return GestureDetector(
                               onPanStart: canShoot
                                   ? (details) {
-                                      final local = details.localPosition;
+                                      final local = _toBoardLocal(
+                                          details.localPosition, side);
                                       final sx = strikerNorm.$1 * side;
                                       final sy = strikerNorm.$2 * side;
                                       final dist = (local - Offset(sx, sy))
@@ -441,10 +517,10 @@ class _CarromScreenState extends State<CarromScreen> {
                               onPanUpdate: canShoot
                                   ? (details) {
                                       if (!_aiming) return;
-                                      final local = details.localPosition;
+                                      final local = _toBoardLocal(
+                                          details.localPosition, side);
                                       final sx = strikerNorm.$1 * side;
                                       final sy = strikerNorm.$2 * side;
-                                      // Pull back opposite to desired shot direction.
                                       final dx = sx - local.dx;
                                       final dy = sy - local.dy;
                                       final dragDist =
@@ -476,19 +552,29 @@ class _CarromScreenState extends State<CarromScreen> {
                                       }
                                     }
                                   : null,
-                              child: CustomPaint(
-                                size: Size.square(side),
-                                painter: _CarromBoardPainter(
-                                  colors: c,
-                                  discs: _animBodies ?? _state.discs,
-                                  showStriker: !_animating && !res.isOver,
-                                  strikerX: strikerNorm.$1,
-                                  strikerY: strikerNorm.$2,
-                                  aiming: _aiming,
-                                  aimAngle: _aimAngle,
-                                  aimPower: _aimPower,
-                                  activeSeat: _state.currentSeat,
-                                  seatCount: _state.seats.length,
+                              child: AnimatedRotation(
+                                turns: _boardTurns * 0.25,
+                                duration: Duration(
+                                  milliseconds: widget
+                                          .store.settings.reducedMotion
+                                      ? 80
+                                      : 320,
+                                ),
+                                curve: Curves.easeOutCubic,
+                                child: CustomPaint(
+                                  size: Size.square(side),
+                                  painter: _CarromBoardPainter(
+                                    colors: c,
+                                    discs: _animBodies ?? _state.discs,
+                                    showStriker: !_animating && !res.isOver,
+                                    strikerX: strikerNorm.$1,
+                                    strikerY: strikerNorm.$2,
+                                    aiming: _aiming,
+                                    aimAngle: _aimAngle,
+                                    aimPower: _aimPower,
+                                    activeSeat: _state.currentSeat,
+                                    seatCount: _state.seats.length,
+                                  ),
                                 ),
                               ),
                             );
@@ -702,7 +788,7 @@ class _CarromBoardPainter extends CustomPainter {
     final s = size.width;
     final outerRect = Rect.fromLTWH(0, 0, s, s);
 
-    // Outer polished teak/walnut frame
+    // Outer polished teak/walnut frame with subtle bevel
     canvas.drawRRect(
       RRect.fromRectAndRadius(outerRect, Radius.circular(s * 0.045)),
       Paint()
@@ -710,7 +796,7 @@ class _CarromBoardPainter extends CustomPainter {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [
-            Color.lerp(colors.woodDark, colors.woodMid, 0.35)!,
+            Color.lerp(colors.woodDark, colors.woodMid, 0.38)!,
             colors.woodDark,
           ],
         ).createShader(outerRect),
@@ -736,30 +822,32 @@ class _CarromBoardPainter extends CustomPainter {
         ).createShader(inner),
     );
 
-    // Subtle hairline plywood markings
     final inkLine = Paint()
       ..color = colors.woodDark.withValues(alpha: 0.34)
       ..style = PaintingStyle.stroke
       ..strokeWidth = s * 0.003;
     final redLine = Paint()
-      ..color = colors.accent.withValues(alpha: 0.72)
+      ..color = colors.accent.withValues(alpha: 0.74)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = s * 0.0032;
+      ..strokeWidth = s * 0.0034;
 
     // Corner pockets with recessed rim
     for (final p in CarromPhysics.pockets) {
       final pt = Offset(p.$1 * s, p.$2 * s);
       final pr = CarromPhysics.pocketRadius * s;
-      canvas.drawCircle(pt, pr * 1.08, Paint()..color = colors.woodDark.withValues(alpha: 0.35));
+      canvas.drawCircle(
+          pt, pr * 1.10, Paint()..color = colors.woodDark.withValues(alpha: 0.36));
       canvas.drawCircle(pt, pr, Paint()..color = const Color(0xFF1A1410));
     }
 
-    // Center mandala rose (extends gracefully past the initial 19-coin cluster)
+    // Center mandala rose (extends cleanly beyond 19-coin break rack)
     final center = Offset(0.5 * s, 0.5 * s);
-    final mr = s * 0.148;
+    final mr = s * 0.165;
     canvas.drawCircle(center, mr, inkLine);
     canvas.drawCircle(center, mr * 0.90, redLine);
-    canvas.drawCircle(center, mr * 0.24, Paint()..color = colors.accent.withValues(alpha: 0.25));
+    canvas.drawCircle(center, mr * 0.72, inkLine);
+    canvas.drawCircle(
+        center, mr * 0.24, Paint()..color = colors.accent.withValues(alpha: 0.25));
     for (var i = 0; i < 8; i++) {
       final a = i * pi / 4;
       final petal = Path()
@@ -767,8 +855,8 @@ class _CarromBoardPainter extends CustomPainter {
         ..quadraticBezierTo(
           center.dx + cos(a - 0.18) * mr * 0.68,
           center.dy + sin(a - 0.18) * mr * 0.68,
-          center.dx + cos(a) * mr * 0.96,
-          center.dy + sin(a) * mr * 0.96,
+          center.dx + cos(a) * mr * 0.97,
+          center.dy + sin(a) * mr * 0.97,
         )
         ..quadraticBezierTo(
           center.dx + cos(a + 0.18) * mr * 0.68,
@@ -780,7 +868,7 @@ class _CarromBoardPainter extends CustomPainter {
         petal,
         Paint()
           ..color = (i.isEven ? colors.accent : colors.woodDark)
-              .withValues(alpha: 0.24),
+              .withValues(alpha: 0.22),
       );
     }
 
@@ -790,7 +878,7 @@ class _CarromBoardPainter extends CustomPainter {
       final len = dir.distance;
       final ux = dir.dx / len;
       final uy = dir.dy / len;
-      final start = Offset((0.5 + ux * 0.20) * s, (0.5 + uy * 0.20) * s);
+      final start = Offset((0.5 + ux * 0.22) * s, (0.5 + uy * 0.22) * s);
       final end = Offset((p.$1 - ux * 0.085) * s, (p.$2 - uy * 0.085) * s);
       canvas.drawLine(start, end, inkLine);
     }
@@ -804,13 +892,17 @@ class _CarromBoardPainter extends CustomPainter {
       if (horizontal) {
         canvas.drawLine(Offset(a, f - off), Offset(b, f - off), inkLine);
         canvas.drawLine(Offset(a, f + off), Offset(b, f + off), inkLine);
-        canvas.drawCircle(Offset(a, f), off, Paint()..color = colors.accent.withValues(alpha: 0.82));
-        canvas.drawCircle(Offset(b, f), off, Paint()..color = colors.accent.withValues(alpha: 0.82));
+        canvas.drawCircle(Offset(a, f), off,
+            Paint()..color = colors.accent.withValues(alpha: 0.85));
+        canvas.drawCircle(Offset(b, f), off,
+            Paint()..color = colors.accent.withValues(alpha: 0.85));
       } else {
         canvas.drawLine(Offset(f - off, a), Offset(f - off, b), inkLine);
         canvas.drawLine(Offset(f + off, a), Offset(f + off, b), inkLine);
-        canvas.drawCircle(Offset(f, a), off, Paint()..color = colors.accent.withValues(alpha: 0.82));
-        canvas.drawCircle(Offset(f, b), off, Paint()..color = colors.accent.withValues(alpha: 0.82));
+        canvas.drawCircle(Offset(f, a), off,
+            Paint()..color = colors.accent.withValues(alpha: 0.85));
+        canvas.drawCircle(Offset(f, b), off,
+            Paint()..color = colors.accent.withValues(alpha: 0.85));
       }
     }
 
@@ -834,7 +926,7 @@ class _CarromBoardPainter extends CustomPainter {
       Offset(p0.$1 * s, p0.$2 * s),
       Offset(p1.$1 * s, p1.$2 * s),
       Paint()
-        ..color = colors.ochre.withValues(alpha: 0.25)
+        ..color = colors.ochre.withValues(alpha: 0.28)
         ..strokeWidth = s * 0.044
         ..strokeCap = StrokeCap.round,
     );
@@ -843,34 +935,31 @@ class _CarromBoardPainter extends CustomPainter {
     if (showStriker && aiming && aimPower >= 0.08) {
       final origin = Offset(strikerX * s, strikerY * s);
       final guideLen = s * (0.14 + aimPower * 0.30);
-      final dotPaint = Paint()..color = colors.accent.withValues(alpha: 0.78);
+      final dotPaint = Paint()..color = colors.accent.withValues(alpha: 0.82);
       for (var d = 1; d <= 10; d++) {
         final dist = guideLen * (d / 10);
         canvas.drawCircle(
           Offset(origin.dx + cos(aimAngle) * dist,
               origin.dy + sin(aimAngle) * dist),
-          s * (0.008 - d * 0.00035),
+          s * (0.0082 - d * 0.00035),
           dotPaint,
         );
       }
-      // Subtle power ring around striker
       canvas.drawCircle(
         origin,
         CarromPhysics.strikerRadius * s * (1.25 + aimPower * 1.15),
         Paint()
-          ..color = colors.accent.withValues(alpha: 0.35 + aimPower * 0.35)
+          ..color = colors.accent.withValues(alpha: 0.38 + aimPower * 0.35)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2.0,
       );
     }
 
-    // Draw all active discs (coins + animated striker)
     for (final d in discs) {
       if (d.pocketed) continue;
       _paintDisc(canvas, d, s);
     }
 
-    // Draw static placed striker on baseline when ready to shoot
     if (showStriker) {
       _paintDisc(
         canvas,
@@ -891,7 +980,6 @@ class _CarromBoardPainter extends CustomPainter {
     final c = Offset(d.x * s, d.y * s);
     final r = d.radius * s;
 
-    // Grounded drop shadow
     canvas.drawCircle(
       c + Offset(0, r * 0.16),
       r * 0.98,
@@ -950,7 +1038,11 @@ class _CarromBoardPainter extends CustomPainter {
           Paint()
             ..shader = RadialGradient(
               center: const Alignment(-0.28, -0.28),
-              colors: [const Color(0xFFE06E50), colors.accent, const Color(0xFF8A2E1A)],
+              colors: [
+                const Color(0xFFE06E50),
+                colors.accent,
+                const Color(0xFF8A2E1A),
+              ],
             ).createShader(Rect.fromCircle(center: c, radius: r)),
         );
         canvas.drawCircle(

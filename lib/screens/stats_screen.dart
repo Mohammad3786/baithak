@@ -146,7 +146,19 @@ class _GameStatCard extends StatelessWidget {
           Row(
             children: [
               Expanded(
-                child: Text(s.gameName(game), style: context.bt.titleMedium),
+                child: Row(
+                  children: [
+                    Text(s.gameName(game), style: context.bt.titleMedium),
+                    if (game == GameId.chess) ...[
+                      const SizedBox(width: 8),
+                      QuietChip(
+                        icon: Icons.emoji_events_outlined,
+                        label: '${s.rating} ${store.chessRating}',
+                        color: c.accent,
+                      ),
+                    ],
+                  ],
+                ),
               ),
               Text(
                 '${s.played}: $totalPlayed  ·  ${s.won}: $totalWon  ·  $rate%',

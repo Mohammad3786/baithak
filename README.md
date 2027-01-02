@@ -4,10 +4,17 @@ A calm, offline-first Flutter home for **Ludo**, **Carrom**, **Chess**, and **Sn
 
 ## Download Android APK
 
-- **[Download `baithak-v1.0.0.apk`](https://github.com/Mohammad3786/baithak/raw/main/releases/baithak-v1.0.0.apk)** (52.6 MB · Android 7.0+ / targets API 36 · zero internet permissions)
-- **SHA-256**: `6bb5f15148e394c90aa434f3e79e1d89c6df73a78fc6d15ff1233ef494f9e0b8`
+- **[Download `baithak-v1.1.0.apk`](https://github.com/Mohammad3786/baithak/raw/main/releases/baithak-v1.1.0.apk)** (53.5 MB · Android 7.0+ / targets API 36 · zero internet permissions)
+- **SHA-256**: `7e52034a95435f5a6372b0bbf7b02fd2d7097130d83e97ef7a113a186ffa0bd4`
 
 > Signed with a debug key for direct sideloading and testing.
+
+### What's New in v1.1.0
+- **New Baithak App Logo**: Bespoke 4-tile heritage board-game icon + Android adaptive icon (`mipmap-anydpi-v26`).
+- **Ludo**: Ornate double-framed yards, lane chevrons, safe stars, crowned center medallion, 3D teardrop pawn pins, corner player & dice pods on every side, and turn-board rotation.
+- **Snakes & Ladders**: Festive 5-tint heritage tile grid, golden crown on 100, shaded wooden ladders, tapered illustrated snakes with scales & forked tongues, glossy tokens, and manual/auto **Turn Board**.
+- **Chess**: Local **Elo rating** (starts at 1000, bot levels 450–1900), live **evaluation bar**, 3 board styles (Walnut / Classic Green / Slate), captured piece icons with material lead, scrollable SAN move tape, and sculpted Staunton pieces.
+- **Carrom**: Manual & auto **Turn Board** with inverse-rotated slingshot aiming accuracy and enlarged center mandala.
 
 - **Fair dice**: backed by `Random.secure()`, persisted *before* display, with an inspectable **Dice History** distribution screen.
 - **No ads, no accounts, no tracking, no internet permission**: Android manifest omits `INTERNET` completely; all data stays on the device.

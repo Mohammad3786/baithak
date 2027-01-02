@@ -161,6 +161,8 @@ class S {
   String get queenLabel => t('Queen', 'रानी');
   String get power => t('Power', 'ताक़त');
   String get resetStriker => t('Center striker', 'स्ट्राइकर बीच में');
+  String get turnBoard => t('Turn board', 'बोर्ड घुमाएँ');
+  String get autoTurnBoard => t('Auto-turn board', 'अपने-आप बोर्ड घुमाएँ');
 
   // Chess specific
   String get check => t('Check', 'शह');
@@ -174,6 +176,13 @@ class S {
   String get promotePawn => t('Promote pawn', 'प्यादा पदोन्नत करें');
   String get moves => t('Moves', 'चालें');
   String get noMovesYet => t('No moves yet', 'अभी कोई चाल नहीं');
+  String get rating => t('Rating', 'रेटिंग');
+  String get boardTheme => t('Board style', 'बोर्ड शैली');
+  String get evalEqual => t('Equal position', 'बराबर स्थिति');
+  String get evalWhite => t('White leads', 'सफ़ेद आगे');
+  String get evalBlack => t('Black leads', 'काला आगे');
+  String get newGame => t('New game', 'नया खेल');
+  String get moveList => t('Move history', 'चालों की सूची');
 
   // Snakes & Ladders specific
   String get climbedLadder => t('Climbed a ladder', 'सीढ़ी चढ़ी');

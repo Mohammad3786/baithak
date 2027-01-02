@@ -301,6 +301,51 @@ class ChessBot {
   final Random _rng;
   static const _engine = ChessEngine();
 
+  /// Approximate Elo rating label for each computer difficulty tier.
+  static int eloForLevel(BotLevel level) {
+    switch (level) {
+      case BotLevel.easy:
+        return 450;
+      case BotLevel.medium:
+        return 850;
+      case BotLevel.hard:
+        return 1250;
+      case BotLevel.expert:
+        return 1600;
+      case BotLevel.master:
+        return 1900;
+    }
+  }
+
+  /// Standard Elo rating update (K=32).
+  static int updateElo({
+    required int currentRating,
+    required int opponentRating,
+    required double score, // 1.0 = win, 0.5 = draw, 0.0 = loss
+    int kFactor = 32,
+  }) {
+    final expected = 1.0 / (1.0 + pow(10.0, (opponentRating - currentRating) / 400.0));
+    final next = (currentRating + kFactor * (score - expected)).round();
+    return next.clamp(100, 3000);
+  }
+
+  /// Returns static evaluation in centipawns from White's perspective
+  /// (positive = White advantage, negative = Black advantage).
+  static int evaluateWhiteCentipawns(String fen) {
+    try {
+      final board = ch.Chess();
+      board.load(fen);
+      if (board.in_checkmate) {
+        return board.turn == ch.Color.WHITE ? -10000 : 10000;
+      }
+      if (board.in_draw || board.in_stalemate) return 0;
+      final scoreSideToMove = evaluate(board);
+      return board.turn == ch.Color.WHITE ? scoreSideToMove : -scoreSideToMove;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   /// Computes a legal move for the given [level] in well under 2 seconds.
   ChessMove? chooseMove(ChessState state, BotLevel level) {
     final moves = _engine.legalMoves(state);
